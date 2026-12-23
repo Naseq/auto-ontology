@@ -66,7 +66,7 @@ flowchart LR
 | MCP server (3003) | Web app (3000) | Calls the public API as the signed-in user (`AUTO_ONTOLOGY_API_URL`) |
 | Web app | Backend (3001) | Proxies `/api/...` and forwards the user identity (`PYTHON_API_URL`) |
 | Web app | Postgres | Users, sessions, settings (Prisma, `frontend` schema) |
-| Backend | Ingestion service (3002) | Triggers ingest, delete, reset, and compile (`INGESTION_SERVICE_URL`) |
+| Backend | Ingestion service (3002) | Triggers ingest, delete, reset, and compile (`INGESTION_SERVICE_URL`, authenticated with `INGESTION_SERVICE_AUTH_TOKEN`) |
 | Backend, ingestion service | Postgres + pgvector | Catalog, ontology, embeddings (`public` schema) |
 | Backend, ingestion service | Source databases | Answer queries; extract schemas and sample values |
 | Backend, ingestion service | Model endpoints | Every model call below |
@@ -75,8 +75,21 @@ flowchart LR
 
 The MCP server isn't part of Docker Compose or the Helm chart; run it next to
 your deployment as described in [docs/mcp.md](./mcp.md). Keep ports 3001 and
-3002 on a private network: the backend trusts the identity the web app
-forwards, and the ingestion service has no authentication of its own.
+3002 on a private network: both services require the gateway credential derived
+from their shared `AUTH_SECRET`, and the ingestion service additionally requires the shared
+`INGESTION_SERVICE_AUTH_TOKEN` bearer token on every operational endpoint (only
+`/health` and `/health/live` are unauthenticated). Because the bearer token
+authorizes destructive reset/delete and ingest operations, non-loopback hops to
+`INGESTION_SERVICE_URL` must travel over HTTPS (`https://...`) or an
+authenticated encrypted tunnel (such as mTLS via a service mesh); plain
+unencrypted HTTP is appropriate only for local loopback development. The
+shipped Compose and Helm defaults use `http://ingestion-service:3002` for local
+and minikube setups; they do not enable encryption. **A private network alone
+provides no encryption.** Protect every credential-bearing non-loopback hop
+with HTTPS or an authenticated encrypted tunnel, including local container or
+cluster networks. The proxy warns about non-loopback HTTP but does not reject
+it, because it cannot detect transparent tunnel protection. See
+[deployment guidance](../DEPLOYMENT.md#ingestion-authentication-and-transport).
 
 ## Generate an ontology
 
