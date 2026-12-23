@@ -130,7 +130,7 @@ def _caller_in_group(member_ids: list[str], caller_id: str | None) -> list[str]:
 
 @router.get("/owners", response_model=OwnerListResponse)
 def list_owners(request: Request) -> dict:
-    """Return every account and every group that can be shown as an owner.
+    """Return every account and group that can be an owner, for a verified caller.
 
     Each row carries the permissions of its role, which is what a picker uses
     to offer only the people who may own that kind of object. A group's
@@ -139,6 +139,8 @@ def list_owners(request: Request) -> dict:
     list.
     """
     caller_id = resolve_internal_user(request, required=False)
+    if not caller_id:
+        raise HTTPException(status_code=401, detail="Authenticated user required")
     directory = dal.list_users_and_groups()
     owners: list[dict[str, Any]] = []
     for user in directory["users"]:

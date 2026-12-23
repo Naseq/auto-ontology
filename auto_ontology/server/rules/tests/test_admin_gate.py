@@ -11,7 +11,10 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from auto_ontology.server import owners
-from auto_ontology.server.identity import INTERNAL_USER_HEADER
+from auto_ontology.server.identity import (
+    INTERNAL_AUTH_SECRET_ENV,
+    build_internal_identity_headers,
+)
 from auto_ontology.server.rules import router as rules_router
 
 _BODY = {"name": "Revenue", "search_term": "revenue", "tags": [{"id": "tag-1"}]}
@@ -25,6 +28,7 @@ _WRITES = [
 
 @pytest.fixture
 def role(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    monkeypatch.setenv(INTERNAL_AUTH_SECRET_ENV, "rules-test-secret")
     current = ["admin"]
     monkeypatch.setattr(
         owners.postgres_dal, "get_user_role", lambda _user_id: current[0]
@@ -57,7 +61,7 @@ def test_a_viewer_write_is_403(
 ) -> None:
     role[0] = "viewer"
     response = getattr(client, method)(
-        path, headers={INTERNAL_USER_HEADER: "viewer-1"}, **kwargs
+        path, headers=build_internal_identity_headers("viewer-1"), **kwargs
     )
     assert response.status_code == 403
 
@@ -66,5 +70,7 @@ def test_an_admin_may_delete(
     client: TestClient, role: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(rules_router.rules_dal, "delete_rule", lambda *_a, **_k: True)
-    response = client.delete("/rules/r1", headers={INTERNAL_USER_HEADER: "admin-1"})
+    response = client.delete(
+        "/rules/r1", headers=build_internal_identity_headers("admin-1")
+    )
     assert response.status_code == 200

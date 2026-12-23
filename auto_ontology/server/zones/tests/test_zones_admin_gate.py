@@ -11,7 +11,10 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from auto_ontology.server import owners
-from auto_ontology.server.identity import INTERNAL_USER_HEADER
+from auto_ontology.server.identity import (
+    INTERNAL_AUTH_SECRET_ENV,
+    build_internal_identity_headers,
+)
 from auto_ontology.server.zones import router as zones_router
 
 _CREATE = {"name": "Z", "color": "#fff", "items": [], "created_by": "admin-1"}
@@ -32,6 +35,7 @@ _WRITES = [
 
 @pytest.fixture
 def role(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    monkeypatch.setenv(INTERNAL_AUTH_SECRET_ENV, "zones-test-secret")
     current = ["admin"]
     monkeypatch.setattr(
         owners.postgres_dal, "get_user_role", lambda _user_id: current[0]
@@ -65,7 +69,7 @@ def test_a_viewer_is_refused_whatever_the_body_claims(
 ) -> None:
     role[0] = "viewer"
     response = getattr(client, method)(
-        path, headers={INTERNAL_USER_HEADER: "viewer-1"}, **kwargs
+        path, headers=build_internal_identity_headers("viewer-1"), **kwargs
     )
     assert response.status_code == 403
 
@@ -74,7 +78,9 @@ def test_an_admin_may_delete(
     client: TestClient, role: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(zones_router.dal, "delete_zone", lambda _id: True)
-    response = client.delete("/zones/z1", headers={INTERNAL_USER_HEADER: "admin-1"})
+    response = client.delete(
+        "/zones/z1", headers=build_internal_identity_headers("admin-1")
+    )
     assert response.status_code == 200
 
 
@@ -92,7 +98,7 @@ def test_a_created_zone_defaults_its_owner_to_the_gateway_caller(
     response = client.post(
         "/zones",
         json={**_CREATE, "created_by": "someone-else"},
-        headers={INTERNAL_USER_HEADER: "admin-1"},
+        headers=build_internal_identity_headers("admin-1"),
     )
 
     assert response.status_code == 201
@@ -109,7 +115,7 @@ def test_an_explicit_owner_is_kept_and_an_explicit_null_clears_it(
         return {"id": "z1", **_ZONE_ROW}
 
     monkeypatch.setattr(zones_router.dal, "create_zone", create)
-    headers = {INTERNAL_USER_HEADER: "admin-1"}
+    headers = build_internal_identity_headers("admin-1")
     client.post("/zones", json={**_CREATE, "owner_id": "group-1"}, headers=headers)
     client.post("/zones", json={**_CREATE, "owner_id": None}, headers=headers)
 
@@ -127,7 +133,7 @@ def test_an_admin_may_set_a_zone_status_without_admin_uid(
     response = client.patch(
         "/zones/z1/status",
         json={"enabled": False},
-        headers={INTERNAL_USER_HEADER: "admin-1"},
+        headers=build_internal_identity_headers("admin-1"),
     )
 
     assert response.status_code == 200

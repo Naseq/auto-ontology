@@ -10,9 +10,9 @@ also grants that group's permission for this row only. Thus a viewer in an
 admin owner group may edit the group's row without gaining access to other
 rows.
 
-The gateway is what names the caller, and it proves itself with a token the
-backend checks before any route runs. A write that arrives without a caller
-is refused: there is no one to authorize.
+The gateway signs the caller's identity and proves itself with a token the
+backend checks before any route runs. A write without a verified caller is
+refused: there is no one to authorize.
 """
 
 from __future__ import annotations
