@@ -182,10 +182,22 @@ flowchart LR
 
 Browser and API clients go through the web app on port 3000, and MCP clients
 through the MCP server on port 3003, which calls the same public API. Keep
-ports 3001 and 3002 on a private network anyway: both services answer 401 to
-anything that does not come from the web app, apart from the health probes.
-Start every service with the same `AUTH_SECRET`; the backend and ingestion
-service refuse to boot without one.
+ports 3001 and 3002 on a private network anyway: both services require the
+gateway credential, apart from the health probes. Start every service with the
+same `AUTH_SECRET`; the backend and ingestion service refuse to boot without one.
+In addition, configure the same random `INGESTION_SERVICE_AUTH_TOKEN` on the
+backend and ingestion service. Every operational ingestion endpoint (ingest,
+delete, reset, compile, stop, status, and graph build) requires this bearer token;
+an unset or invalid token fails closed with HTTP 503. Health probes remain open.
+
+Credential-bearing non-loopback hops must use HTTPS or an authenticated
+encrypted tunnel, such as service-mesh mTLS. **A private network alone provides
+no encryption.** Compose and Helm retain their HTTP defaults for compatibility;
+they do not configure encryption. Protect those hops before deploying on a
+shared network. For Compose, set `COMPOSE_INGESTION_SERVICE_URL` to your HTTPS
+ingestion endpoint, or configure an authenticated encrypted tunnel. See
+[deployment guidance](./DEPLOYMENT.md#ingestion-authentication-and-transport)
+for Helm configuration, externally managed secrets, and token rotation.
 
 Full pipeline detail, with tool-flow diagrams for generating an ontology and
 answering a question: [docs/architecture.md](./docs/architecture.md).
@@ -394,6 +406,7 @@ Microsoft's sample sales database. You need Docker with Compose v2,
    ```dotenv
    DEFAULT_MODELS_API_KEY=nvapi-...
    AUTH_SECRET=<a long random string, e.g. from openssl rand -base64 32>
+   INGESTION_SERVICE_AUTH_TOKEN=<a long random string, e.g. from openssl rand -base64 32>
    APP_URL=http://localhost:3000
    POSTGRES_PASSWORD=<a new password>
    CONNECTION_STRINGS=postgresql://postgres:<the same password>@postgres:5432/wideworldimporters

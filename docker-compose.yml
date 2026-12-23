@@ -58,7 +58,9 @@ services:
       POSTGRES_HOST: postgres
       # In-network port; POSTGRES_PORT in .env is the host-side mapping.
       POSTGRES_PORT: "5432"
-      INGESTION_SERVICE_URL: http://ingestion-service:3002
+      # HTTP does not encrypt this credential-bearing hop. Use an authenticated
+      # encrypted tunnel, or override with an HTTPS ingestion endpoint.
+      INGESTION_SERVICE_URL: ${COMPOSE_INGESTION_SERVICE_URL:-http://ingestion-service:3002}
     depends_on:
       postgres:
         condition: service_started

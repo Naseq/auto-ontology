@@ -74,3 +74,40 @@ To install the latest published release:
    default 30000) and set `appUrl` to that origin. Upgrading from a chart
    version that defaulted to NodePort? Set `frontend.service.type=NodePort`
    (and `pgadmin.service.type=NodePort`) to keep your existing access.
+
+## Ingestion authentication and transport
+
+All services must share `AUTH_SECRET` for gateway authentication. The backend
+and ingestion service additionally share `INGESTION_SERVICE_AUTH_TOKEN`:
+operational ingestion endpoints require `Authorization: Bearer <token>` as well
+as the gateway credential. Missing or invalid server token configuration rejects
+operational requests with HTTP 503; missing or wrong bearer credentials return
+HTTP 401. `/health` and `/health/live` remain accessible without credentials.
+
+With the bundled Secret enabled, Helm generates the ingestion token once on a
+live install and preserves it on live upgrades. To set or rotate it, put
+`ingestionServiceAuthToken: <random-token>` in your restricted secrets values
+file and upgrade the release. Both backend and ingestion Deployments roll when
+the bundled Secret changes; requests may fail authentication while a rotation
+is in progress. For offline/GitOps rendering, set both `ingestionServiceAuthToken`
+and `authSecret` explicitly so each render does not generate new credentials.
+With `bundledSecret.enabled=false`, these values have no effect: your externally
+managed `<release>-secrets` Secret must contain `INGESTION_SERVICE_AUTH_TOKEN`,
+`INGESTION_SERVICE_URL`, and `AUTH_SECRET`. Restart backend and ingestion pods
+together after rotating externally managed credentials.
+
+**A private network alone provides no encryption.** Every credential-bearing
+non-loopback hop must use HTTPS or an authenticated encrypted tunnel, such as
+service-mesh mTLS. The chart and Compose defaults use
+`http://ingestion-service:3002`; neither installs TLS nor an encrypted tunnel.
+Protect that hop even on a private container or cluster network. With the
+bundled Secret, set `ingestionServiceUrl: https://<ingestion-tls-endpoint>` to
+point at an HTTPS endpoint you provision, or configure service-mesh mTLS for the
+default in-cluster hop. For Compose, set `COMPOSE_INGESTION_SERVICE_URL` in `.env`
+to your HTTPS endpoint, or configure an authenticated encrypted tunnel.
+
+The proxy warns when sending bearer credentials to a non-loopback HTTP URL,
+but cannot detect transparent tunnel protection. It deliberately does not
+reject such URLs, preserving compatibility with deployments that encrypt the
+hop outside the application. This is not a claim that the default hop is
+encrypted.
