@@ -239,10 +239,12 @@ def test_read_only_queries_pass_the_gate(sql: str) -> None:
     assert_read_only_sql(sql, "postgres")
 
 
-def test_unparseable_sql_falls_back_to_a_conservative_check() -> None:
-    assert_read_only_sql("SELECT ((( FROM", "postgres")
+@pytest.mark.parametrize(
+    "sql", ["SELECT ((( FROM", "DELETE FROM ((( x", "SELECT LOAD_FILE('/tmp/x') + ("]
+)
+def test_unparseable_sql_is_refused(sql: str) -> None:
     with pytest.raises(ReadOnlyViolation):
-        assert_read_only_sql("DELETE FROM ((( x", "postgres")
+        assert_read_only_sql(sql, "postgres")
 
 
 @pytest.mark.parametrize(
@@ -253,13 +255,38 @@ def test_unparseable_sql_falls_back_to_a_conservative_check() -> None:
         "/* hi */ UPDATE orders SET a = 1 -- SELECT",
     ],
 )
-def test_fallback_refuses_writes_that_sqlglot_cannot_parse(sql: str) -> None:
+def test_unparseable_writes_are_refused(sql: str) -> None:
     with pytest.raises(ReadOnlyViolation):
         assert_read_only_sql(sql, "postgres")
 
 
-def test_fallback_ignores_comments_and_literals() -> None:
-    assert_read_only_sql("/* hint */ SELECT ((( FROM x WHERE n = 'a;delete'", "oracle")
+def test_comments_and_literals_do_not_make_unparseable_sql_safe() -> None:
+    with pytest.raises(ReadOnlyViolation):
+        assert_read_only_sql(
+            "/* hint */ SELECT ((( FROM x WHERE n = 'a;delete'", "oracle"
+        )
+
+
+@pytest.mark.parametrize(
+    ("dialect", "sql"),
+    [
+        ("duckdb", "SELECT * FROM read_text('/tmp/private.txt')"),
+        ("duckdb", "SELECT * FROM '/tmp/private.csv'"),
+        ("duckdb", "SELECT * FROM query('SELECT 1')"),
+        ("mysql", "SELECT LOAD_FILE('/tmp/private.txt')"),
+        ("mysql", "SELECT 1 INTO OUTFILE '/tmp/result'"),
+        ("sqlite", "SELECT readfile('/tmp/private.txt')"),
+        ("postgres", "SELECT pg_read_file('/tmp/private.txt')"),
+    ],
+)
+def test_external_access_is_refused_by_the_common_executor(
+    dialect: str, sql: str
+) -> None:
+    connector = _Recorder(supports_timeout=False)
+    connector.dialect = dialect
+    with pytest.raises(ReadOnlyViolation):
+        execute_chat_sql(connector, sql)
+    assert connector.calls == []
 
 
 def test_select_for_update_is_refused() -> None:
