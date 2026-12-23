@@ -17,7 +17,6 @@ Only agent-issued SQL reaches the calls here.
 from __future__ import annotations
 
 import logging
-import re
 from typing import Any
 
 import pandas as pd
@@ -27,6 +26,7 @@ from sqlglot.errors import SqlglotError
 from sqlglot.tokens import TokenType
 
 from auto_ontology.infra.feature_flags import get_sql_query_timeout_seconds
+from auto_ontology.retrieval.text_to_sql.sql_safety import find_side_effects
 
 logger = logging.getLogger(__name__)
 
@@ -44,50 +44,6 @@ _ROOTS: tuple[type[exp.Expression], ...] = tuple(
     for name in ("Select", "SetOperation", "Union", "Subquery", "Paren", "With")
     if hasattr(exp, name)
 )
-_WRITE_NODES: tuple[type[exp.Expression], ...] = tuple(
-    getattr(exp, name)
-    for name in (
-        "Insert",
-        "Update",
-        "Delete",
-        "Merge",
-        "Create",
-        "Drop",
-        "Alter",
-        "AlterTable",
-        "TruncateTable",
-        "Command",
-        "Copy",
-        "Into",
-        "Lock",
-        "Grant",
-        "Revoke",
-        "Set",
-        "Use",
-        "Pragma",
-        "Attach",
-        "Detach",
-        "LoadData",
-        "Transaction",
-        "Commit",
-        "Rollback",
-    )
-    if hasattr(exp, name)
-)
-
-
-# Comments and quoted text, blanked before the fallback's keyword checks so a
-# ``;`` or ``delete`` inside a literal neither hides nor fakes a statement.
-_COMMENTS_AND_LITERALS = re.compile(
-    r"--[^\n]*|/\*.*?\*/|'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"", re.DOTALL
-)
-_FALLBACK_WRITE_WORDS = re.compile(
-    r"\b(insert|update|delete|merge|into|drop|alter|create|replace|truncate|grant"
-    r"|revoke|call|exec|execute|copy|attach|detach|pragma|set|use|lock|commit"
-    r"|rollback|begin)\b",
-    re.IGNORECASE,
-)
-
 
 # Only MySQL-family servers execute the body of a ``/*! ... */`` comment, and
 # sqlglot drops it, so the parsed tree never shows what the server will run.
@@ -151,11 +107,11 @@ def assert_read_only_sql(sql: str, dialect: str | None = None) -> None:
     a ``SELECT``/set operation, with no write, DDL or session node anywhere in
     the tree (so DML inside a CTE and ``SELECT ... INTO`` are caught too).
 
-    SQL sqlglot cannot parse (some Oracle syntax, for one) falls back to a
-    conservative text check -- one statement starting with ``SELECT``/``WITH``
-    and containing no write keyword outside comments and literals -- and the connector's own read-only mode remains the backstop. It cannot
-    see what a called function does, so the database account should be
-    read-only as well.
+    Unparseable SQL is refused: a keyword-only fallback cannot validate external
+    file access or side-effecting calls. Parsed queries use the same safety
+    checks as ReAct. The connector's read-only mode and a restricted database
+    account remain necessary because arbitrary user-defined functions can have
+    effects the parser cannot inspect.
     """
     if not sql or not sql.strip().strip(";").strip():
         raise ReadOnlyViolation("Empty SQL statement.")
@@ -168,16 +124,9 @@ def assert_read_only_sql(sql: str, dialect: str | None = None) -> None:
     try:
         trees = [t for t in sqlglot.parse(sql, read=dialect or None) if t is not None]
     except SqlglotError:
-        stripped = _COMMENTS_AND_LITERALS.sub(" ", sql).strip().rstrip(";").strip()
-        if (
-            ";" in stripped
-            or not stripped.lstrip("( \n\t").lower().startswith(("select", "with"))
-            or _FALLBACK_WRITE_WORDS.search(stripped)
-        ):
-            raise ReadOnlyViolation(
-                "Only a single read-only SELECT statement is allowed."
-            ) from None
-        return
+        raise ReadOnlyViolation(
+            "SQL cannot be validated as a single read-only query."
+        ) from None
     if len(trees) != 1:
         raise ReadOnlyViolation("Only a single SQL statement is allowed.")
     tree = trees[0]
@@ -193,11 +142,8 @@ def assert_read_only_sql(sql: str, dialect: str | None = None) -> None:
         raise ReadOnlyViolation(
             f"Read-only SELECT statements only; found {keyword} keyword."
         )
-    bad = tree.find(*_WRITE_NODES)
-    if bad is not None:
-        raise ReadOnlyViolation(
-            f"Read-only SELECT statements only; found {type(bad).__name__}."
-        )
+    if problems := find_side_effects(tree, sql=sql, dialect=dialect):
+        raise ReadOnlyViolation("; ".join(problems))
 
 
 def truncate_sql(sql: str) -> str:

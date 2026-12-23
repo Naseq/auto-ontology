@@ -552,3 +552,14 @@ External materials Auto Ontology interacts with at run time:
 ## Security
 
 Report security vulnerabilities as described in [SECURITY.md](./SECURITY.md).
+
+Agent SQL must parse as a single read query; unparseable statements are refused.
+ReAct, chat execution, probes, and Kumo entity queries share checks for
+side effects and external file access. Use restricted, read-only source
+credentials as well: parsing cannot inspect arbitrary user-defined functions.
+
+DuckDB connections opened read-only disable external access. Writable DuckDB
+connections also disable it, irreversibly for that database instance, before
+the first read-only agent query. Load external files during setup before
+serving agent queries; agent SQL cannot scan files or Python objects or load
+extensions, and runs in a read-only transaction.
