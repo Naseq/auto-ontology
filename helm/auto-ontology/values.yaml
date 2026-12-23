@@ -74,6 +74,9 @@ vaultKvMount: "auto-ontology"
 # auto-generate a stable random secret on first install and preserve it across
 # upgrades. Set explicitly to share one value across environments/replicas.
 authSecret: ""
+# Optional dedicated key for signed frontend-to-backend user identities.
+# Empty means derive a separate key from authSecret; AUTH_SECRET stays required.
+internalAuthSecret: ""
 # Public origin of the app — REQUIRED by Better Auth (sessions, CSRF, OIDC
 # redirect URIs). It must match the URL you actually browse to, or auth
 # requests 404 / fail CSRF. The default works when reaching the frontend via

@@ -11,6 +11,13 @@ from fastapi.testclient import TestClient
 
 from auto_ontology.infra.gateway_auth import gateway_headers
 from auto_ontology.server.__main__ import create_app
+from auto_ontology.server.identity import (
+    INTERNAL_USER_HEADER,
+    INTERNAL_USER_SIGNATURE_HEADER,
+    build_internal_identity_headers,
+    sign_internal_user,
+)
+from auto_ontology.server.users import router as users_router
 
 
 @pytest.fixture
@@ -58,3 +65,58 @@ def test_a_route_that_checks_identity_is_reached_with_the_token(
     response = client.get("/api/groups", headers=gateway_headers())
     assert response.status_code == 401
     assert response.json()["detail"] == "Authenticated user required"
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("get", "/api/owners"),
+        ("get", "/api/groups"),
+        ("get", "/api/conversation-uploads"),
+        ("post", "/api/model/import?replace=true"),
+    ],
+)
+@pytest.mark.parametrize("identity", ["missing", "unsigned", "tampered", "expired"])
+def test_gateway_token_does_not_replace_verified_user_identity(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    method: str,
+    path: str,
+    identity: str,
+) -> None:
+    monkeypatch.setattr("auto_ontology.server.identity.time.time", lambda: 1700000000)
+    headers = gateway_headers()
+    if identity == "unsigned":
+        headers[INTERNAL_USER_HEADER] = "admin-1"
+    elif identity in ("tampered", "expired"):
+        headers.update(build_internal_identity_headers("viewer-1"))
+        if identity == "tampered":
+            headers[INTERNAL_USER_HEADER] = "admin-1"
+        else:
+            headers[INTERNAL_USER_SIGNATURE_HEADER] = sign_internal_user(
+                "viewer-1", issued_at=1699999699
+            )
+    response = getattr(client, method)(path, headers=headers)
+    assert response.status_code == 401
+
+
+def test_signed_owner_directory_requires_gateway_and_valid_identity(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reads: list[bool] = []
+
+    def directory() -> dict:
+        reads.append(True)
+        return {
+            "users": [{"id": "viewer-1", "name": "Viewer", "role": "viewer"}],
+            "groups": [],
+        }
+
+    monkeypatch.setattr(users_router.dal, "list_users_and_groups", directory)
+    signed = build_internal_identity_headers("viewer-1")
+    assert client.get("/api/owners", headers=signed).status_code == 401
+    assert reads == []
+    response = client.get("/api/owners", headers={**gateway_headers(), **signed})
+    assert response.status_code == 200
+    assert response.json()["data"][0]["id"] == "viewer-1"
+    assert reads == [True]

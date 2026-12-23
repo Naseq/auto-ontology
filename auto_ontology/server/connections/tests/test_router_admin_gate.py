@@ -12,7 +12,10 @@ from fastapi.testclient import TestClient
 
 from auto_ontology.server import owners
 from auto_ontology.server.connections import router as connections_router
-from auto_ontology.server.identity import INTERNAL_USER_HEADER
+from auto_ontology.server.identity import (
+    INTERNAL_AUTH_SECRET_ENV,
+    build_internal_identity_headers,
+)
 
 _BODY = {"connection": {"database": "Sales", "type": "postgres"}}
 
@@ -27,6 +30,7 @@ _WRITES = [
 
 @pytest.fixture
 def role(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    monkeypatch.setenv(INTERNAL_AUTH_SECRET_ENV, "connections-test-secret")
     current = ["admin"]
     monkeypatch.setattr(
         owners.postgres_dal, "get_user_role", lambda _user_id: current[0]
@@ -65,7 +69,7 @@ def test_a_viewer_write_is_403(
 ) -> None:
     role[0] = "viewer"
     response = getattr(client, method)(
-        path, headers={INTERNAL_USER_HEADER: "viewer-1"}, **kwargs
+        path, headers=build_internal_identity_headers("viewer-1"), **kwargs
     )
     assert response.status_code == 403
 
@@ -79,6 +83,6 @@ def test_an_admin_may_delete(
         lambda name: {"database_name": name, "connection": {}},
     )
     response = client.delete(
-        "/connections/Sales", headers={INTERNAL_USER_HEADER: "admin-1"}
+        "/connections/Sales", headers=build_internal_identity_headers("admin-1")
     )
     assert response.status_code == 200

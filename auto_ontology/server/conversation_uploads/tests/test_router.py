@@ -21,8 +21,19 @@ from auto_ontology.dal.conversation_uploads import DeletedUpload
 from auto_ontology.server import owners
 from auto_ontology.server.conversation_uploads import router as uploads_router
 from auto_ontology.server.conversation_uploads import service
+from auto_ontology.server.identity import (
+    INTERNAL_AUTH_SECRET_ENV,
+    INTERNAL_USER_HEADER,
+    build_internal_identity_headers,
+)
 
-_USER_HEADER = "x-auto-ontology-user-id"
+_TEST_SECRET = "conversation-uploads-test-secret"
+
+
+@pytest.fixture(autouse=True)
+def _internal_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(INTERNAL_AUTH_SECRET_ENV, _TEST_SECRET)
+
 
 UPLOAD = {
     "id": "u1",
@@ -62,7 +73,7 @@ def stored(monkeypatch: pytest.MonkeyPatch) -> dict[str, dict[str, Any]]:
 def client() -> TestClient:
     app = FastAPI()
     app.include_router(uploads_router.router, prefix="/api")
-    return TestClient(app, headers={_USER_HEADER: "admin-1"})
+    return TestClient(app, headers=build_internal_identity_headers("admin-1"))
 
 
 @pytest.fixture(autouse=True)
@@ -80,7 +91,7 @@ def _post(client: TestClient, *, data: dict[str, str] | None = None, **kw: Any):
         "/api/conversation-uploads",
         files={"file": ("Launch Plan.json", b'{"chat": []}', "application/json")},
         data=data or {},
-        headers={_USER_HEADER: "admin-1"},
+        headers=build_internal_identity_headers("admin-1"),
         **kw,
     )
 
@@ -127,7 +138,7 @@ def test_an_upload_with_no_user_is_refused(
     response = client.post(
         "/api/conversation-uploads",
         files={"file": ("Launch Plan.json", b'{"chat": []}', "application/json")},
-        headers={_USER_HEADER: ""},
+        headers={INTERNAL_USER_HEADER: ""},
     )
 
     assert response.status_code == 401
@@ -330,7 +341,9 @@ def test_another_users_app_chat_memory_is_not_found(
     for name in ("rebuild_conversation_graph", "delete_conversation_upload"):
         monkeypatch.setattr(service, name, lambda *_a, **_k: pytest.fail("acted"))
 
-    response = getattr(client, method)(path, headers={_USER_HEADER: "admin-1"})
+    response = getattr(client, method)(
+        path, headers=build_internal_identity_headers("admin-1")
+    )
 
     assert response.status_code == 404
 
@@ -344,7 +357,8 @@ def test_the_owner_may_delete_their_app_chat_memory(
     monkeypatch.setattr(service, "delete_conversation_upload", lambda _id: deleted)
 
     response = client.delete(
-        "/api/conversation-uploads/chat-1", headers={_USER_HEADER: "user-7"}
+        "/api/conversation-uploads/chat-1",
+        headers=build_internal_identity_headers("user-7"),
     )
 
     assert response.status_code == 200
@@ -352,11 +366,34 @@ def test_the_owner_may_delete_their_app_chat_memory(
 
 
 def test_reading_a_missing_upload_is_404(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+    client: TestClient, role: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(uploads_router.uploads_dal, "get_upload", lambda _id: None)
 
-    assert client.get("/api/conversation-uploads/nope").status_code == 404
+    assert (
+        client.get(
+            "/api/conversation-uploads/nope",
+            headers=build_internal_identity_headers("admin-1"),
+        ).status_code
+        == 404
+    )
+
+
+def test_unauthenticated_and_forged_requests_are_rejected(
+    client: TestClient, role: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client.headers.clear()
+    refused = MagicMock(side_effect=AssertionError("Unauthenticated directory access"))
+    monkeypatch.setattr(uploads_router.uploads_dal, "page_uploads", refused)
+
+    assert client.get("/api/conversation-uploads").status_code == 401
+    assert (
+        client.get(
+            "/api/conversation-uploads",
+            headers={INTERNAL_USER_HEADER: "admin-1"},
+        ).status_code
+        == 401
+    )
 
 
 def test_deleting_reports_whether_the_scope_went_too(
@@ -371,7 +408,8 @@ def test_deleting_reports_whether_the_scope_went_too(
     )
 
     response = client.delete(
-        "/api/conversation-uploads/u1", headers={_USER_HEADER: "admin-1"}
+        "/api/conversation-uploads/u1",
+        headers=build_internal_identity_headers("admin-1"),
     )
 
     assert response.status_code == 200
@@ -390,7 +428,8 @@ def test_a_viewer_cannot_delete(
     monkeypatch.setattr(service, "delete_conversation_upload", delete)
 
     response = client.delete(
-        "/api/conversation-uploads/u1", headers={_USER_HEADER: "viewer-1"}
+        "/api/conversation-uploads/u1",
+        headers=build_internal_identity_headers("viewer-1"),
     )
 
     assert response.status_code == 403
@@ -416,7 +455,8 @@ def test_a_delete_that_cannot_happen_yet_says_why(
     )
 
     response = client.delete(
-        "/api/conversation-uploads/u1", headers={_USER_HEADER: "admin-1"}
+        "/api/conversation-uploads/u1",
+        headers=build_internal_identity_headers("admin-1"),
     )
 
     assert response.status_code == status
@@ -425,7 +465,8 @@ def test_a_delete_that_cannot_happen_yet_says_why(
 
 def _rebuild(client: TestClient, user: str = "admin-1"):
     return client.post(
-        "/api/conversation-uploads/u1/rebuild", headers={_USER_HEADER: user}
+        "/api/conversation-uploads/u1/rebuild",
+        headers=build_internal_identity_headers(user),
     )
 
 
@@ -482,7 +523,8 @@ def test_deleting_a_missing_upload_is_404(
     monkeypatch.setattr(service, "delete_conversation_upload", lambda _id: None)
 
     response = client.delete(
-        "/api/conversation-uploads/nope", headers={_USER_HEADER: "admin-1"}
+        "/api/conversation-uploads/nope",
+        headers=build_internal_identity_headers("admin-1"),
     )
 
     assert response.status_code == 404

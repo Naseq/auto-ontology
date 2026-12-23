@@ -2020,7 +2020,9 @@ def test_foreign_ids_on_existing_paths_report_all_conflicts(
 def _admin_caller(monkeypatch: pytest.MonkeyPatch) -> None:
     """A replace import needs a caller; the gateway would name an admin."""
     from auto_ontology.server import owners
+    from auto_ontology.server.identity import INTERNAL_AUTH_SECRET_ENV
 
+    monkeypatch.setenv(INTERNAL_AUTH_SECRET_ENV, "dal-model-interchange-test-secret")
     monkeypatch.setattr(owners.postgres_dal, "get_user_role", lambda _user_id: "admin")
 
 
@@ -2037,11 +2039,12 @@ def _no_env_connections(monkeypatch: pytest.MonkeyPatch) -> None:
 def _http_client() -> TestClient:
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
+    from auto_ontology.server.identity import build_internal_identity_headers
     from auto_ontology.server.model_interchange.router import router
 
     app = FastAPI()
     app.include_router(router, prefix="/api")
-    return TestClient(app, headers={"x-auto-ontology-user-id": "admin-1"})
+    return TestClient(app, headers=build_internal_identity_headers("admin-1"))
 
 
 def _post_document(

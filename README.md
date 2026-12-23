@@ -186,6 +186,17 @@ ports 3001 and 3002 on a private network anyway: both services answer 401 to
 anything that does not come from the web app, apart from the health probes.
 Start every service with the same `AUTH_SECRET`; the backend and ingestion
 service refuse to boot without one.
+The web app also signs each forwarded user identity with a five-minute
+HMAC-SHA256 signature. Frontend and backend clocks must be synchronized
+(30 seconds of future clock skew is allowed). Both derive an identity-signing
+key from `AUTH_SECRET` by default, so Compose's shared `.env` and Helm's shared
+Secret work without additional configuration. To use a dedicated identity key,
+set the same `AUTO_ONTOLOGY_INTERNAL_AUTH_SECRET` on both services (Helm's
+`internalAuthSecret` value, or the externally managed shared Secret when
+`bundledSecret.enabled=false`). `AUTH_SECRET` remains required for gateway tokens.
+Compose binds the internal service ports to loopback only.
+Do not expose either internal authentication header or its signing secrets
+to browser clients or logs.
 
 Full pipeline detail, with tool-flow diagrams for generating an ontology and
 answering a question: [docs/architecture.md](./docs/architecture.md).

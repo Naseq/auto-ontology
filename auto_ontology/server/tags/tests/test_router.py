@@ -19,7 +19,10 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from auto_ontology.server import owners
-from auto_ontology.server.identity import INTERNAL_USER_HEADER
+from auto_ontology.server.identity import (
+    INTERNAL_AUTH_SECRET_ENV,
+    build_internal_identity_headers,
+)
 from auto_ontology.server.models import TagTargetType
 from auto_ontology.server.tags import router
 from auto_ontology.server.tags.router import (
@@ -28,6 +31,11 @@ from auto_ontology.server.tags.router import (
     detach_tag,
     update_tag,
 )
+
+
+@pytest.fixture(autouse=True)
+def _internal_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(INTERNAL_AUTH_SECRET_ENV, "tags-test-secret")
 
 
 def _tag(name: str) -> dict[str, Any]:
@@ -191,7 +199,7 @@ def test_a_viewer_tag_write_is_403_before_any_lookup(
         monkeypatch.setattr(router.dal, name, reached)
 
     response = getattr(_client(), method)(
-        path, headers={INTERNAL_USER_HEADER: "viewer-1"}, **kwargs
+        path, headers=build_internal_identity_headers("viewer-1"), **kwargs
     )
 
     assert response.status_code == 403
@@ -209,7 +217,9 @@ def test_an_admin_may_create_a_tag_and_is_credited(
 
     monkeypatch.setattr(router.dal, "create_tag", create)
     response = _client().post(
-        "/tags", json={"name": "GDPR"}, headers={INTERNAL_USER_HEADER: "admin-1"}
+        "/tags",
+        json={"name": "GDPR"},
+        headers=build_internal_identity_headers("admin-1"),
     )
 
     assert response.status_code == 201
